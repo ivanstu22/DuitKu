@@ -1,0 +1,13 @@
+/android-v*/
+/tools/
+/output/
+/qa/
+*.p12
+*.pass
+*.keystore
+*.jks
+*.apk
+*.db
+*.sqlite
+local.properties
+.env*
