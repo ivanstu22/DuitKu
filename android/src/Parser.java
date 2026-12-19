@@ -3,7 +3,7 @@ import java.util.*;
 import java.util.regex.*;
 final class Parser {
     static final int OVO=11,UOB_BANK=12,CUSTOM=100;
-    static final String[] apps={"BCA mobile","myBCA","GoPay","DANA","ShopeePay","Flip","Kartu BCA · Gmail","Kartu UOB","Kartu UOB · Gmail","Kartu BCA","Kartu UOB","OVO","UOB"};
+    static final String[] apps={"BCA mobile","myBCA","GoPay","DANA","ShopeePay","Flip","Kartu BCA · Gmail","Kartu UOB","Kartu UOB · Gmail","Kartu BCA","Kartu UOB","OVO","UOB","Kartu UOB · Grab","Kartu BCA · Grab"};
     static boolean wallet(int app){return app==2 || app==3 || app==4 || app==OVO;}
     static int index(String pkg){
         switch(pkg){
@@ -14,9 +14,15 @@ final class Parser {
             case "id.dana": return 3;
             case "com.shopeepay.id": return 4;
             case "com.uob.id.digitalbank": return Card.UOB;
+            case "com.grabtaxi.passenger": return Card.GRAB;
             case "id.flip": return Flip.APP;
             default:return -1;
         }
+    }
+    private static final Pattern DANA_PENDING=Pattern.compile(
+        "(?i)\\b(?:selesaikan (?:sebelum|pembayaran|transaksi)|lanjutkan pembayaran|bayar sebelum|menunggu pembayaran|pembayaran (?:tertunda|pending)|pending payment|pending|belum dibayar)\\b");
+    static boolean danaPending(String text){
+        return DANA_PENDING.matcher(text.replace('\u00a0',' ').replaceAll("\\s+"," ")).find();
     }
     static boolean danaProtection(String title,String body){
         return title.trim().equalsIgnoreCase("DANA Protection") &&
@@ -39,6 +45,8 @@ final class Parser {
     static final Pattern amount=Pattern.compile("(?:rp\\.?|idr)\\s*([0-9]+(?:[.,][0-9]+)*)(?![\\d.,]*\\d)");
     static String read(String raw){return read(raw,-1);}
     static String read(String raw,int app){
+        if(app==3 && danaPending(raw))return null;
+        if(Card.isGrab(app))return null; // Only accept a confirmed, locally paired receipt.
         String t=raw.toLowerCase(Locale.ROOT).replace('\u00a0',' ').replaceAll("\\s+"," ");
         if(t.matches(".*(otp|\\bpin\\b|password|verification|verifikasi|kode|rahasia|passcode|login|one.time|jangan bagikan|otorisasi|sandi|validasi|kode akses).*"))return null;
         if(t.matches(".*(promo|diskon|voucher|hemat|hingga|buruan|klaim sekarang|klaim hadiah|kesempatan menang|berkesempatan|yuk bayar|yuk transfer|bayar sekarang|ayo bayar|ayo transfer|cashback s[.]?d[.]?|dapatkan|minimal belanja|kesempatan|gagal|failed|pending|belum diterima|belum masuk|ditolak|tidak sukses|unsuccessful|declined|cancelled|canceled|akan diproses|akan didebet|akan didebit|akan dikredit|terjadwal|dijadwalkan|masih dalam proses|mohon konfirmasi|harap konfirmasi|permohonan|tertunda|diproses|dibatalkan|belum berhasil|tidak berhasil|menunggu|permintaan|tagihan jatuh tempo).*"))return null;
@@ -77,6 +85,9 @@ final class Parser {
             if(sent && t.matches(".*\\b(berhasil|sukses|terkirim|telah dikirim|sudah dikirim)\\b.*"))return "Keluar"+fmt;
         }
         if(app==3){
+            if(t.matches(".*\\b(?:rp\\.?|idr)\\s*[0-9.,]+ (?:telah|sudah|berhasil) dibayar ke .{1,80} dengan (?:credit card|kartu kredit)(?:\\s*💸)?[.!]?\\s*")
+                && !t.matches(".*\\b(belum|tidak|refund|dikembalikan|batal)\\b.*"))
+                return "Kartu DANA · Rp"+String.format(Locale.GERMANY,"%,d",n);
             if(t.matches(".*\\b(belum|akan|tidak|jangan|batal|refund|dikembalikan)\\b.*"))return null;
             if(t.matches(".*\\b(?:rp\\.?|idr)\\s*[0-9.,]+\\s+(?:telah|sudah|berhasil) dikirim ke .+"))
                 return "Keluar · Rp"+String.format(Locale.GERMANY,"%,d",n);

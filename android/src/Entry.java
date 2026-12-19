@@ -9,10 +9,83 @@ final class Entry {
     static final Locale ID=new Locale("id","ID");
     long id,time,value,partner,receipt;
     boolean viaFlip;
-    long cardCopy;
+    long cardCopy,grabCopy;
     boolean separate,edited,diary,unlinked;
     // Masked institution is a hint only, never an account identifier.
-    static final int MASKED_DANA=-3;
+    static final int MASKED_DANA=-3, DANA_CARD=-4;
+    boolean hasBankCopy,pinnedUob;
+    boolean danaCard(){return app==3 && (peer==DANA_CARD || Card.manual(peer));}
+    boolean canChooseCard(){
+        return app==3 && linked==0 && value>0 && (danaCard() || (type==0 && title.startsWith("Pembayaran ke ")));
+    }
+    private static final long DANA_WINDOW=60000L;
+    Entry autoBank;
+    private boolean eligibleDiary(){
+        return app>=0 && app<=1 && type==2 && diary && !edited && !unlinked && !separate &&
+            note.isEmpty() && linked==0 && peer==-1 && !viaFlip && cardCopy==0 && grabCopy==0 &&
+            !Card.purchase(this) && !title.toLowerCase(Locale.ROOT).matches(".*(transfer|tarik tunai|top up|isi saldo|biaya admin).*");
+    }
+    int danaIssuer(){
+        if(eligibleDiary())return Card.BCA_MANUAL;
+        if((app==Card.UOB || app==Card.UOB_MAIL) && type==2 && Card.purchase(this) &&
+            !edited && !unlinked && !separate && note.isEmpty() && linked==0 &&
+            !viaFlip && grabCopy==0 && !pinnedUob)return Card.UOB_MANUAL;
+        return -1;
+    }
+    static Entry bankCopy(List<Entry> entries,Entry receipt){
+        if(!receipt.canChooseCard() || receipt.hasBankCopy)return null;
+        Entry found=null;
+        for(Entry x:entries){
+            if(x==receipt || (receipt.id!=0 && x.id==receipt.id) || x.value!=receipt.value || Math.abs(x.time-receipt.time)>DANA_WINDOW)continue;
+            if(x.canChooseCard() && !Parser.danaPending(x.title))return null;
+            if(x.danaIssuer()<0)continue;
+            if(found!=null)return null;
+            found=x;
+        }
+        return found;
+    }
+    private boolean autoReceipt(){
+        return app==3 && peer==DANA_CARD && type==0 && value>0 && !edited && !separate &&
+            !unlinked && !hasBankCopy && note.isEmpty() && !Parser.danaPending(title);
+    }
+    // Work on the sorted, already reconciled rows. Count competing receipts even
+    // when one of them also has another bank candidate.
+    private static void matchDanaCards(List<Entry> rows){
+        Map<Entry,Entry> matches=new HashMap<>();
+        Set<Entry> seen=new HashSet<>(),contested=new HashSet<>();
+        for(int i=0;i<rows.size();i++){
+            Entry r=rows.get(i);
+            if(!r.autoReceipt())continue;
+            int lo=i,hi=i+1;
+            while(lo>0 && r.time-rows.get(lo-1).time<=DANA_WINDOW)lo--;
+            while(hi<rows.size() && rows.get(hi).time-r.time<=DANA_WINDOW)hi++;
+            List<Entry> nearby=rows.subList(lo,hi);
+            Entry bank=bankCopy(nearby,r);
+            for(Entry x:nearby){
+                if(x==r || x.value!=r.value)continue;
+                if(x.danaIssuer()>=0 && !seen.add(x))contested.add(x);
+                // A separate card charge or an already classified payment is not
+                // evidence for converting another debit of the same amount.
+                if((Card.purchase(x) && x!=bank) || Card.manual(x.app) || (x.danaCard() && x.type==2))bank=null;
+            }
+            if(bank!=null)matches.put(r,bank);
+        }
+        if(matches.isEmpty())return;
+        Set<Entry> hidden=new HashSet<>();
+        for(int i=0;i<rows.size();i++){
+            Entry r=rows.get(i),bank=matches.get(r);
+            if(bank==null || contested.contains(bank))continue;
+            // Inference is a view only. Keep the raw receipt unchanged for a late
+            // competing notification or an explicit split.
+            Entry merged=new Entry();
+            merged.id=r.id;merged.time=r.time;merged.key=r.key;merged.app=r.app;
+            merged.value=r.value;merged.title=r.title;merged.type=2;
+            merged.peer=bank.danaIssuer();merged.autoBank=bank;merged.hasBankCopy=true;
+            rows.set(i,merged);
+            hidden.add(bank);
+        }
+        rows.removeAll(hidden);
+    }
     int peer=-1;
     long linked,linkedPartner,extra;
     static final long TRANSFER_WINDOW=12000;
@@ -22,6 +95,8 @@ final class Entry {
     static final long WINDOW=15000;
     String customName;
     String source(){
+        if(danaCard())return peer==DANA_CARD?"Kartu kredit · DANA":Parser.apps[peer]+" · DANA";
+        if(grabCopy!=0)return Parser.apps[Card.uob(app)?Card.GRAB:Card.GRAB_BCA];
         if(app>=Parser.CUSTOM)return customName==null?"Manual":customName;
         if(repayment() && Card.manual(peer))return "BCA \u2192 "+Parser.apps[peer];
         if(app==0 && separate && title.endsWith(" manual"))return "BCA";
@@ -93,6 +168,7 @@ final class Entry {
         Card.reconcile(shown);
         Flip.attach(shown);
         linkTransfers(shown);
+        matchDanaCards(shown);
         shown.removeIf(e->e.time<start || e.time>=end);
         Collections.reverse(shown);
         return shown;
@@ -101,7 +177,7 @@ final class Entry {
         return peer>=0?peer:Parser.peer(title);
     }
     private boolean eligible(){
-        if(app>=Parser.CUSTOM || viaFlip || app==Flip.APP || unlinked || edited || separate || value<=0 || !note.isEmpty())return false;
+        if(danaCard() || app>=Parser.CUSTOM || viaFlip || app==Flip.APP || unlinked || edited || separate || value<=0 || !note.isEmpty())return false;
         String name=title.toLowerCase(Locale.ROOT);
         if(name.matches(".*(biaya|admin|fee|refund|qris|pembayaran|pembelian|cashback|tarik tunai).*"))return false;
         return (app<=1 && name.contains("virtual account")) || name.startsWith("transfer") || name.startsWith("top up") || name.startsWith("isi saldo")
@@ -188,6 +264,7 @@ final class Entry {
     String title="",note="";
 
     static Entry notification(long time,int app,int key,String title,String body,String normal){
+        if(app==3 && !normal.equals(body) && Parser.danaPending(normal))return null;
         if(app==Card.UOB){
             String t=(title+" "+body).toLowerCase(Locale.ROOT);
             if(!Card.mentions(t) && !Card.bill(t) && !t.matches(".*\\b(card|kartu|limit|tagihan)\\b.*"))app=Parser.UOB_BANK;
@@ -234,7 +311,10 @@ final class Entry {
         String dir=result.substring(0,pos);
         e.type=dir.equals("Masuk")?1:dir.equals("Keluar")?2:dir.equals("Top up")?3:0;
         String s=raw.replaceAll("\\s+"," ").trim();
-        e.peer=Parser.peer(s);
+        if(app==3 && dir.equals("Kartu DANA")){
+            e.peer=DANA_CARD;
+            s=s.replaceFirst("(?i)\\s+dengan (?:credit card|kartu kredit).*","");
+        }else e.peer=Parser.peer(s);
         if(e.type==3 && e.peer==e.account()){
             e.peer=Parser.peer(s.replaceFirst("(?i)\\b(?:top[ -]?up|isi saldo)\\s+",""));
         }
@@ -294,6 +374,7 @@ final class Entry {
         int balanceKey(){return this==BCA_CARD?Card.BCA_MANUAL:this==UOB_CARD?Card.UOB_MANUAL:account;}
         boolean includes(Entry e){
             if(this==ALL)return true;
+            if(e.danaCard())return this==CARDS || (credit() && balanceKey()==e.peer);
             if(e.repayment())return this==BCA || (Card.manual(e.peer) && (this==CARDS || credit() && balanceKey()==e.peer));
             if(Card.purchase(e) || Card.isCard(e.app) || Card.manual(e.app)){
                 if(this==CARDS)return true;
@@ -356,6 +437,7 @@ final class Entry {
             for(Entry entry:entries){
                 // Hide old automatic placeholders without changing saved rows or user corrections.
                 if(entry.value==0 && entry.type==0 && !entry.edited && entry.note.isEmpty())continue;
+                if(entry.app==3 && entry.type==0 && !entry.edited && entry.note.isEmpty() && Parser.danaPending(entry.title))continue;
                 if(!scope.includes(entry))continue;
                 LocalDate date=entry.day();
                 if(selected!=null && !selected.equals(date))continue;
@@ -386,7 +468,10 @@ final class Entry {
             if(e.type==1)in+=e.value;
             if(e.type==2){
                 out+=e.value;
-                if(Card.purchase(e) || Card.manual(e.app)){
+                if(e.danaCard()){
+                    if(e.peer==Card.BCA_MANUAL)bcaCard+=e.value;
+                    if(e.peer==Card.UOB_MANUAL)uobCard+=e.value;
+                }else if(Card.purchase(e) || Card.manual(e.app)){
                     if(Card.uob(e.app))uobCard+=e.value;
                     else bcaCard+=e.value;
                 }

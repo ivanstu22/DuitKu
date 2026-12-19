@@ -887,13 +887,15 @@ public class Main extends Activity {
                 amt.setMaxWidth(getResources().getDisplayMetrics().widthPixels*38/100);
                 text(line,"  \u276f",12,muted,true);
                 if(e.type==5 && e.app<=1 && !Card.manual(e.peer) && e.repayment())text(box,"Ketuk untuk pilih kartu tujuan",13,teal,true);
+                if(e.autoBank!=null)text(box,"Cocok otomatis · ketuk untuk cek",13,teal,false);
+                if(e.type==0 && e.peer==Entry.DANA_CARD)text(box,"Ketuk untuk pilih penerbit kartu",13,teal,true);
                 if(!in&&!out)text(box,Entry.types[e.type]+" · di luar total",12,muted,false);
                 return box;
             }
         });
         list.setOnItemClickListener((p,v,i,id)->{
             Object item=p.getItemAtPosition(i);
-            if(item instanceof Entry)edit((Entry)item);
+            if(item instanceof Entry)edit((Entry)item,data);
             else if(item instanceof Entry.Day){
                 LocalDate d=((Entry.Day)item).date;
                 if(!openDays.remove(d))openDays.add(d);
@@ -942,11 +944,32 @@ public class Main extends Activity {
             catch(RuntimeException ex){error();}
         });
     }
-    void edit(Entry e){
+    void chooseDanaCard(Entry receipt,List<Entry> entries){
+        Entry bank=Entry.bankCopy(entries,receipt);
+        String[] options=bank==null?new String[]{"Kartu kredit BCA","Kartu kredit UOB"}:
+            new String[]{"Kartu kredit BCA","Kartu kredit UOB",Parser.apps[bank.danaIssuer()]+" · Gabung dengan "+bank.title+" ("+date(bank.time,"HH:mm")+")"};
+        dialogBuilder().heading("Sumber pembayaran").choices(options,-1,(panel,index)->{
+            panel.dismiss();
+            int issuer=index==2?bank.danaIssuer():index==1?Card.UOB_MANUAL:Card.BCA_MANUAL;
+            Entry copy=index==2?bank:null;
+            String detail=copy!=null?"Gabungkan dengan "+copy.source()+" · "+copy.title+" ("+date(copy.time,"HH:mm")+")? Hanya satu pengeluaran kartu yang dihitung. Saldo rekening tidak berkurang.":
+                receipt.hasBankCopy?"Catatan bank akan dihitung terpisah. Pastikan ini dua transaksi berbeda.":"Tagihan kartu dihitung terpisah dari catatan lain. Pastikan belum dihitung sebelumnya.";
+            dialogBuilder().heading(Parser.apps[issuer]+" · "+Entry.money(receipt.value))
+                .message(receipt.title+"\n\n"+detail).negative("Batal",null)
+                .positive(copy!=null?"Gabungkan":"Simpan",(d,w)->write(()->book.assignDanaCard(receipt,issuer,copy))).show();
+        }).negative("Batal",null).show();
+    }
+    void edit(Entry e,List<Entry> entries){
         LinearLayout l=group(null,false,20);
         text(l,e.source()+" · "+date(e.time,"d MMM yyyy, HH:mm"),14,muted,false);
         text(l,e.title,17,ink,true);
-        if(e.unlinked && e.type!=0 && !Card.email(e.app))text(l,"Pencocokan otomatis pernah dimatikan untuk transaksi ini.",13,muted,false);
+        if(e.canChooseCard()){
+            if(e.autoBank!=null)text(l,"Otomatis cocok dengan "+e.autoBank.source()+" · "+e.autoBank.title+" ("+date(e.autoBank.time,"HH:mm")+"). Nominal sama dalam 60 detik. Simpan untuk mengonfirmasi atau pisahkan jika berbeda.",14,teal,false);
+            else if(e.hasBankCopy)text(l,"Catatan "+Parser.apps[e.peer]+" digabung dengan pembayaran DANA ini.",14,teal,false);
+            if(e.peer==Entry.DANA_CARD)text(l,"DANA menyebut kartu kredit. Konfirmasi bank penerbit sebelum menghitung pengeluaran.",14,muted,false);
+        }
+        if(e.unlinked && e.type!=0 && !Card.email(e.app) && !Card.isGrab(e.app))text(l,"Pencocokan otomatis pernah dimatikan untuk transaksi ini.",13,muted,false);
+        if(e.grabCopy!=0)text(l,"Tagihan Grab dan notifikasi kartu "+(Card.uob(e.app)?"UOB":"BCA")+" cocok dalam 60 detik. Dihitung satu kali.",13,teal,false);
         if(e.cardCopy!=0)text(l,"Bank dan pratinjau Gmail cocok. Hanya satu pengeluaran dihitung.",13,teal,false);
         if(e.type==5)text(l,e.repayment()?"Pelunasan mengurangi saldo BCA. Pilih kartu tujuan agar limit bertambah.":"Di luar total. Konfirmasi dari penerbit saja tidak mengubah saldo.",13,muted,false);
         if(e.viaFlip){
@@ -996,7 +1019,12 @@ public class Main extends Activity {
         text(l,"Hanya pemasukan dan pengeluaran yang dihitung. Pilih Abaikan untuk notifikasi ganda.",13,muted,false);
         ScrollView scroll=new ScrollView(this);scroll.addView(l);
         Panel dialog=dialogBuilder().heading("Detail transaksi").content(scroll).negative("Batal",null).positive("Simpan",null);
-        if(e.unlinked && e.type!=0 && !Card.email(e.app))dialog.button(-3,"Gabung lagi",(d,w)->restore(e));
+        if(e.hasBankCopy)dialog.button(-3,"Pisahkan",(d,w)->dialogBuilder().heading("Pisahkan transaksi?")
+            .message((e.peer==Card.UOB_MANUAL?"Tagihan asli tetap tercatat di kartu UOB.":"Pengeluaran BCA akan kembali ke rekening.")+" Pembayaran DANA masuk Perlu dicek sampai kamu memilih kartu. Kedua catatan ini tidak akan otomatis digabung lagi.")
+            .negative("Batal",null).positive("Pisahkan",(a,b)->write(()->book.splitDana(e))).show());
+        else if(e.canChooseCard())dialog.button(-3,"Pilih kartu",(d,w)->chooseDanaCard(e,entries));
+        else if(e.unlinked && e.type!=0 && !Card.email(e.app) && !Card.isGrab(e.app))dialog.button(-3,"Gabung lagi",(d,w)->restore(e));
+        else if(e.grabCopy!=0)dialog.button(-3,"Pisah Grab",(d,w)->write(()->book.detachGrab(e.grabCopy)));
         else if(e.cardCopy!=0)dialog.button(-3,"Pisah email",(d,w)->write(()->book.detachCard(e.cardCopy)));
         else if(e.viaFlip)dialog.button(-3,"Lepas bukti",(d,w)->write(()->book.detachReceipt(e.receipt)));
         else if(e.partner!=0)dialog.button(-3,"Pisahkan",(d,w)->write(()->book.split(e)));
@@ -1004,6 +1032,12 @@ public class Main extends Activity {
             String raw=amount.getText().toString();int k=type.getSelectedItemPosition();
             if((raw.isEmpty() && k!=0 && k!=4)||(!raw.isEmpty()&&!raw.matches("[1-9][0-9]{0,11}"))){
                 amount.setError("Isi nominal positif, maksimal 12 digit");return;
+            }
+            if(e.peer==Entry.DANA_CARD && k!=0 && k!=4){
+                Toast.makeText(this,"Gunakan Pilih kartu untuk menentukan bank.",Toast.LENGTH_LONG).show();return;
+            }
+            if(e.hasBankCopy && (k!=2 || raw.isEmpty() || Long.parseLong(raw)!=e.value)){
+                Toast.makeText(this,"Pisahkan dulu sebelum mengubah nominal atau jenis.",Toast.LENGTH_LONG).show();return;
             }
             String memo=note.getText().toString().trim();
             int target=paidCard.getSelectedItemPosition();
@@ -1032,6 +1066,52 @@ public class Main extends Activity {
         }
         display.append("\nMasuk ").append(Entry.money(totals.in)).append("  ·  Keluar ").append(Entry.money(totals.out));
         dialogBuilder().heading("Simulasi BCA lewat Flip").message(display.toString()).positive("Tutup",null).show();
+    }
+    void grabCard(boolean bca){
+        String key=bca?Card.BCA_SUFFIX:Card.GRAB_SUFFIX;
+        String other=bca?Card.GRAB_SUFFIX:Card.BCA_SUFFIX;
+        String label=bca?"Kartu kredit BCA":"Mastercard UOB";
+        LinearLayout form=group(null,false,20);
+        text(form,"Masukkan hanya 4 digit terakhir kartu kredit "+(bca?"BCA":"UOB Mastercard")+". DuitKu menyimpannya di HP untuk mencocokkan tagihan final dari Grab. Jangan masukkan PIN, CVV atau nomor lengkap.",14,ink,false);
+        Spinner network=selector("Jaringan kartu BCA");
+        if(bca){
+            text(form,"Jaringan kartu",14,teal,true);
+            network.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,Card.NETWORKS));
+            network.setSelection(Math.max(0,Arrays.asList(Card.NETWORKS).indexOf(prefs.getString(Card.BCA_NETWORK,""))));
+            form.addView(network,new LinearLayout.LayoutParams(-1,dp(54)));
+        }
+        EditText suffix=input();
+        suffix.setHint("4 digit terakhir");
+        suffix.setInputType(InputType.TYPE_CLASS_NUMBER);
+        suffix.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        suffix.setFilters(new InputFilter[]{(src,start,end,dest,from,to)->
+            dest.length()-(to-from)+end-start>4?dest.subSequence(from,to):null});
+        suffix.setText(prefs.getString(key,""));
+        form.addView(suffix);
+        text(form,"Saat disimpan, tagihan yang cocok di notifikasi Grab yang masih aktif juga akan dicatat. Dana ditahan tidak dihitung. Cek riwayat jika sudah mencatat manual.",13,muted,false);
+        ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        Panel d=dialogBuilder().heading("Grab · "+label).content(scroll)
+            .negative("Batal",null).positive("Simpan",null);
+        if(prefs.contains(key))d.button(-3,"Lepas",(dialog,w)->{
+            SharedPreferences.Editor editor=prefs.edit().remove(key);
+            if(bca)editor.remove(Card.BCA_NETWORK);
+            editor.apply();
+            Toast.makeText(this,"Kartu dilepas. Riwayat tetap tersimpan.",Toast.LENGTH_SHORT).show();
+        });
+        d.show();
+        d.getButton(-1).setOnClickListener(v->{
+            String value=suffix.getText().toString();
+            if(!value.matches("[0-9]{4}")){suffix.setError("Isi 4 digit terakhir kartu");return;}
+            if(value.equals(prefs.getString(other,""))){
+                suffix.setError("4 digit ini sudah dipakai kartu "+(bca?"UOB":"BCA")+". Periksa kartu yang dipasangkan.");return;
+            }
+            SharedPreferences.Editor editor=prefs.edit().putString(key,value);
+            if(bca)editor.putString(Card.BCA_NETWORK,Card.NETWORKS[network.getSelectedItemPosition()]);
+            editor.apply();
+            d.dismiss();
+            Reader.scanGrab();
+            Toast.makeText(this,Reader.connected && Recovery.enabled(this)?"Kartu dipasangkan":"Kartu tersimpan. Aktifkan pembaca notifikasi.",Toast.LENGTH_LONG).show();
+        });
     }
     void cardAccess(boolean uob){
         String bank=uob?"UOB":"BCA",key=uob?"gmail_uob":"gmail_card";
@@ -1150,6 +1230,8 @@ public class Main extends Activity {
         LinearLayout cards=menuSection(body,"KARTU KREDIT");
         menuItem(panel,cards,"Atur limit kartu kredit",ink,()->balanceDialog(true));
         menuItem(panel,cards,"Catat belanja kartu",ink,this::addCard);
+        menuItem(panel,cards,"Grab · Kartu kredit BCA",prefs.contains(Card.BCA_SUFFIX)?"Aktif":"Mati",ink,()->grabCard(true));
+        menuItem(panel,cards,"Grab · Mastercard UOB",prefs.contains(Card.GRAB_SUFFIX)?"Aktif":"Mati",ink,()->grabCard(false));
         menuItem(panel,cards,"Pratinjau Gmail BCA",(prefs.getBoolean("gmail_card",false)?"Aktif":"Mati"),ink,()->cardAccess(false));
         menuItem(panel,cards,"Pratinjau Gmail UOB",(prefs.getBoolean("gmail_uob",false)?"Aktif":"Mati"),ink,()->cardAccess(true));
         LinearLayout simulation=menuSection(body,"SIMULASI");
@@ -1160,7 +1242,7 @@ public class Main extends Activity {
         menuItem(panel,local,"Hapus semua riwayat",coral,()->dialogBuilder()
             .message("Hapus saldo semua rekening, sisa limit kartu, transaksi dan catatan dari semua bulan? Tindakan ini permanen.")
             .negative("Batal",null).positive("Hapus",(a,b)->write(book::clear)).show());
-        text(body,"DuitKu  ·  0.28",12,muted,false).setPadding(dp(10),dp(20),0,dp(12));
+        text(body,"DuitKu  ·  0.33",12,muted,false).setPadding(dp(10),dp(20),0,dp(12));
         drawer.setOnApplyWindowInsetsListener((v,insets)->{
             v.setPadding(0,insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;

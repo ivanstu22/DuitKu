@@ -5,7 +5,7 @@ $env:JAVA_HOME='D:\DuitKu\tools\jdk17.0.21_1'
 $env:Path="$env:JAVA_HOME\bin;D:\DuitKu\tools\android-15;$env:Path"
 $sdk='D:\DuitKu\tools\android-35\android.jar'
 $work=New-Item -ItemType Directory -Path ("..\tools\build-"+[guid]::NewGuid())
-$apk='D:\DuitKu\output\DuitKu-0.28.apk'
+$apk='D:\DuitKu\output\DuitKu-0.33.apk'
 $key="$HOME\.duitku-test.p12"
 $pass="$HOME\.duitku-test.pass"
 if(!(Test-Path $key)){

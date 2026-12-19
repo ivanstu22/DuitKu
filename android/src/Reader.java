@@ -6,15 +6,26 @@ import android.os.Bundle;
 
 public class Reader extends NotificationListenerService {
     static boolean connected;
+    private static Reader activeReader;
+    static void scanGrab(){
+        Reader reader=activeReader;
+        if(reader==null)return;
+        try{
+            StatusBarNotification[] items=reader.getActiveNotifications();
+            if(items!=null)for(StatusBarNotification n:items)
+                if(Parser.index(n.getPackageName())==Card.GRAB)reader.process(n,true);
+        }catch(SecurityException ignored){}
+    }
     static Runnable refresh;
     static void notifyScreen(){if(refresh!=null)refresh.run();}
     private void disconnected(){
+        if(activeReader==this)activeReader=null;
         connected=false;
         Recovery.check(this);
         notifyScreen();
     }
     public void onListenerConnected(){
-        connected=true;
+        connected=true;activeReader=this;
         Recovery.stop();
         Recovery.schedule(this);
         notifyScreen();
@@ -23,7 +34,7 @@ public class Reader extends NotificationListenerService {
             StatusBarNotification[] current=getActiveNotifications();
             if(current!=null)for(StatusBarNotification s:current){
                 int i=Parser.index(s.getPackageName());
-                if((i>=0 && i<=1) || Parser.wallet(i))process(s,true);
+                if((i>=0 && i<=1) || Parser.wallet(i) || i==Card.GRAB)process(s,true);
             }
         }catch(SecurityException ignored){}
     }
@@ -42,6 +53,7 @@ public class Reader extends NotificationListenerService {
     private void process(StatusBarNotification s,boolean existing){
         int i=Parser.index(s.getPackageName());
         SharedPreferences p=getSharedPreferences("lab",0);
+        if(i==Card.GRAB && !p.contains(Card.GRAB_SUFFIX) && !p.contains(Card.BCA_SUFFIX))return;
         boolean gmail=i<0 && !existing && "com.google.android.gm".equals(s.getPackageName());
         boolean bca=gmail && p.getBoolean("gmail_card",false);
         boolean uob=gmail && p.getBoolean("gmail_uob",false);
@@ -69,11 +81,14 @@ public class Reader extends NotificationListenerService {
                 i=Card.preview(title+" "+body,bca,uob);
                 if(i<0)return;
             }
-            Entry e=Entry.notification(existing?s.getPostTime():System.currentTimeMillis(),i,s.getKey().hashCode(),title,body,normal);
+            Entry e=i==Card.GRAB
+                ? Card.grab(s.getPostTime(),body,p.getString(Card.GRAB_SUFFIX,""),
+                    p.getString(Card.BCA_SUFFIX,""),p.getString(Card.BCA_NETWORK,""))
+                : Entry.notification(existing?s.getPostTime():System.currentTimeMillis(),i,s.getKey().hashCode(),title,body,normal);
             if(e==null)return;
             Book db=Book.get(this);
             Book.queue.execute(()->{
-                try{if(existing)db.recover(e);else db.saveNew(e);failed=false;}
+                try{if(Card.isGrab(e.app))db.saveGrab(e);else if(existing)db.recover(e);else db.saveNew(e);failed=false;}
                 catch(RuntimeException ex){failed=true;}
                 new android.os.Handler(getMainLooper()).post(()->{if(refresh!=null)refresh.run();});
             });

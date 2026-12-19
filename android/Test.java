@@ -106,6 +106,114 @@ class Test {
         }
         System.out.println("GoPay, BCA pair, excluded totals, ambiguous, conflict, admin, editing and time checks passed");
     }
+    static void autoDana(){
+        java.time.YearMonth m=java.time.YearMonth.of(2026,12);
+        long t=Entry.start(m)+120000;
+        String paid="DANA Rp90.000 telah dibayar ke Toko Contoh dengan CREDIT CARD 💸";
+        String diary="Pengeluaran sebesar IDR 90,000.00 di kategori Makanan.";
+        for(long offset:new long[]{-60000,-8000,0,8000,60000}){
+            Entry r=event(1,3,t,paid),b=event(2,1,t+offset,diary);
+            java.util.List<Entry> rows=Entry.combine(offset<0?java.util.Arrays.asList(b,r):java.util.Arrays.asList(r,b),m);
+            Entry item=rows.get(0);
+            require(rows.size()==1 && item.autoBank==b && item.hasBankCopy && item.type==2 &&
+                item.source().equals("Kartu BCA · DANA") && item.title.equals("Pembayaran ke Toko Contoh"),"DANA auto");
+            require(r.type==0 && r.peer==Entry.DANA_CARD && r.autoBank==null,"preserve raw receipt");
+            Entry.History history=new Entry.History(rows);
+            require(history.month.review==0 && history.month.bcaCard==90000 && history.month.out==90000,"count once");
+            for(Entry.Scope scope:new Entry.Scope[]{Entry.Scope.BCA,Entry.Scope.DANA,Entry.Scope.BCA_CARD,Entry.Scope.UOB_CARD}){
+                Entry.Balance bal=new Entry.Balance(100000,t-61000);bal.apply(scope,item);
+                require(bal.current==(scope==Entry.Scope.BCA_CARD?10000:100000),"correct account");
+            }
+        }
+        Entry r=event(1,3,t,paid),b=event(2,1,t+8000,diary);
+        require(Entry.combine(java.util.Arrays.asList(r,b,event(3,1,t+15000,diary)),m).size()==3,"two bank candidates");
+        require(Entry.combine(java.util.Arrays.asList(r,b,event(3,3,t+65000,paid)),m).size()==3,"bank contested from both sides");
+        require(Entry.combine(java.util.Arrays.asList(r,event(3,1,t+60001,diary)),m).size()==2,"outside minute");
+        require(Entry.combine(java.util.Arrays.asList(r,event(3,1,t,diary.replace("Makanan","Transfer Rekening"))),m).size()==2,"no transfer");
+        require(Entry.combine(java.util.Arrays.asList(r,event(3,1,t,diary.replace("90,000","91,000"))),m).size()==2,"different amount");
+        require(Entry.combine(java.util.Arrays.asList(r,b,event(4,Card.UOB,t+9000,"Kartu kredit UOB telah digunakan sebesar Rp90.000")),m).size()==3,"other card evidence");
+        r.unlinked=true;
+        require(Entry.combine(java.util.Arrays.asList(r,b),m).size()==2,"split survives");
+        r.unlinked=false;r.edited=true;
+        require(Entry.combine(java.util.Arrays.asList(r,b),m).size()==2,"keep edits");
+        Entry plain=event(6,3,t,"Pembayaran ke Toko Contoh Rp90.000");
+        require(Entry.combine(java.util.Arrays.asList(plain,b),m).size()==2,"no explicit credit card");
+        Entry paired=Entry.combine(java.util.Arrays.asList(event(7,3,t,paid),b,event(8,0,t+8500,diary)),m).get(0);
+        require(paired.autoBank!=null && paired.autoBank.partner==8,"two BCA apps count as one");
+        long midnight=Entry.start(m.plusMonths(1));
+        require(Entry.combine(java.util.Arrays.asList(event(1,3,midnight-100,paid),event(2,1,midnight,diary)),m.plusMonths(1)).isEmpty(),"no double count across months");
+        System.out.println("DANA auto: unique in both directions, timing, totals, limits, competing cards and split passed");
+    }
+    static void autoDanaUob(){
+        java.time.YearMonth m=java.time.YearMonth.of(2026,12);
+        long t=Entry.start(m)+120000;
+        String paid="DANA Rp90.000 telah dibayar ke Toko Contoh dengan CREDIT CARD";
+        String bank="Kartu kredit UOB telah digunakan sebesar Rp90.000";
+        String mail="UOB Credit Card Transaction Alert Your credit card was used for IDR 90,000.00";
+        Entry r=event(1,3,t,paid);
+        for(long dt:new long[]{-60000,0,60000}){
+            Entry b=event(2,Card.UOB,t+dt,bank);
+            java.util.List<Entry> rows=Entry.combine(dt<0?java.util.Arrays.asList(b,r):java.util.Arrays.asList(r,b),m);
+            Entry item=rows.get(0);
+            require(rows.size()==1 && item.autoBank==b && item.source().equals("Kartu UOB · DANA"),"UOB auto");
+            Entry.History h=new Entry.History(rows);
+            require(h.month.review==0 && h.month.out==90000 && h.month.uobCard==90000 && h.month.bcaCard==0,"UOB total");
+            for(Entry.Scope scope:new Entry.Scope[]{Entry.Scope.UOB,Entry.Scope.BCA,Entry.Scope.DANA,Entry.Scope.BCA_CARD,Entry.Scope.UOB_CARD}){
+                Entry.Balance bal=new Entry.Balance(100000,t-61000);bal.apply(scope,item);
+                require(bal.current==(scope==Entry.Scope.UOB_CARD?10000:100000),"UOB balance");
+            }
+        }
+        Entry b=event(2,Card.UOB,t+8000,bank),email=event(3,Card.UOB_MAIL,t+10000,mail);
+        require(Entry.combine(java.util.Arrays.asList(r,email),m).get(0).autoBank==email,"mail only");
+        require(Entry.combine(java.util.Arrays.asList(r,b,email),m).size()==1 && b.cardCopy==3,"UOB twins");
+        require(Entry.combine(java.util.Arrays.asList(r,b,event(4,Card.UOB,t+12000,bank)),m).size()==3,"two UOB charges");
+        require(Entry.combine(java.util.Arrays.asList(r,b,event(4,3,t+65000,paid)),m).size()==3,"two receipts");
+        require(Entry.combine(java.util.Arrays.asList(r,event(4,Card.UOB,t+60001,bank)),m).size()==2,"late UOB");
+        require(Entry.combine(java.util.Arrays.asList(r,Entry.notification(t,Card.UOB,5,"UOB","Transfer masuk Rp90.000 berhasil","")),m).size()==2,"UOB deposit");
+        Entry g=Card.grab(t+1000,"Your Mastercard 0123 has been charged RP 90.000,00 for booking A-TEST123456.","0123","","");g.id=6;
+        require(Entry.combine(java.util.Arrays.asList(r,g,b),m).size()==2 && b.grabCopy==6,"Grab keeps charge");
+        email.pinnedUob=true;
+        require(Entry.combine(java.util.Arrays.asList(event(7,Card.UOB,t,bank),email),m).isEmpty(),"late native twin");
+        System.out.println("DANA UOB auto, duplicates, ambiguity, limits and Grab passed");
+    }
+    static void danaReminders(){
+        long t=Entry.start(java.time.YearMonth.of(2026,12))+1000;
+        String pending="Pembayaran ke Toko Contoh Selesaikan sebelum waktu habis";
+        for(String message:new String[]{pending,"Selesaikan pembayaran","Bayar sebelum pukul 19","Menunggu pembayaran","Pending"}){
+            require(Entry.notification(t,3,1,message,"Rp90.000","")==null,"ignore DANA reminder");
+            require(Entry.notification(t,3,1,"DANA","Pembayaran Rp90.000",message)==null,"ignore compact reminder");
+        }
+        Entry legacy=new Entry(); legacy.time=t;legacy.app=3;legacy.title=pending;legacy.value=90000;
+        Entry unknown=new Entry();unknown.time=t;unknown.app=3;unknown.title="Pembayaran ke Toko Contoh";unknown.value=90000;
+        java.util.List<Entry> items=java.util.Arrays.asList(legacy,unknown);
+        require(new Entry.History(items).month.review==1,"keep normal review only");
+        String paid="Rp90.000 telah dibayar ke Toko Contoh dengan CREDIT CARD 💸";
+        Entry receipt=Entry.notification(t,3,4,"DANA",paid,paid);receipt.id=11;
+        require(receipt.canChooseCard() && receipt.peer==Entry.DANA_CARD && receipt.type==0 &&
+            receipt.title.equals("Pembayaran ke Toko Contoh") && receipt.value==90000,"DANA confirmed credit receipt");
+        require(Entry.notification(t,3,4,"DANA",paid.replace("telah","belum"),"")==null,"DANA unpaid");
+        Entry bank=event(12,1,t+8000,"Pengeluaran sebesar IDR 90,000.00 di kategori Makanan.");
+        Entry other=event(13,0,t+12000,"Pengeluaran sebesar IDR 90,000.00 di kategori Belanja.");
+        require(Entry.bankCopy(java.util.Arrays.asList(receipt,bank,legacy),receipt)==bank,"unique diary");
+        require(Entry.bankCopy(java.util.Arrays.asList(receipt,bank,other),receipt)==null,"ambiguous diary");
+        bank.edited=true;
+        require(Entry.bankCopy(java.util.Arrays.asList(receipt,bank),receipt)==null,"edited diary");
+        bank.edited=false;bank.time=t+60001;
+        require(Entry.bankCopy(java.util.Arrays.asList(receipt,bank),receipt)==null,"late diary");
+        for(int issuer:new int[]{Card.BCA_MANUAL,Card.UOB_MANUAL}){
+            receipt.type=2;receipt.peer=issuer;receipt.edited=true;
+            Entry.Scope card=issuer==Card.BCA_MANUAL?Entry.Scope.BCA_CARD:Entry.Scope.UOB_CARD;
+            Entry.Balance limit=new Entry.Balance(100000,t-1);
+            limit.apply(card,receipt);
+            Entry.Totals daily=new Entry.History(java.util.Arrays.asList(receipt),Entry.Scope.ALL,receipt.day()).month;
+            require(limit.current==10000 && daily.out==90000 && daily.bcaCard+daily.uobCard==90000 &&
+                !Entry.Scope.DANA.includes(receipt) && !Entry.Scope.BCA.includes(receipt) &&
+                (daily.bcaCard==90000)==(issuer==Card.BCA_MANUAL),"card only");
+        }
+        System.out.println("DANA pending, credit payment, diary ambiguity and card scopes passed");
+        legacy.edited=true;
+        require(new Entry.History(items).month.review==2,"preserve edits");
+    }
     static void dana(){
         java.time.YearMonth month=java.time.YearMonth.of(2026,12);
         long t=Entry.start(month)+120000;
@@ -389,11 +497,56 @@ class Test {
         require(cash.current==800 && custom.source().equals("Tabungan") && !Entry.Scope.BCA.includes(custom),"custom account");
         System.out.println("CC repayments, UOB deposit and custom scopes passed");
     }
+    static void grab(){
+        java.time.YearMonth month=java.time.YearMonth.of(2026,12);
+        long t=Entry.start(month)+100000;
+        String text="Your Mastercard 0123 has been charged RP 49.000,00 for booking A-TEST123456.";
+        require(Parser.index("com.grabtaxi.passenger")==Card.GRAB && Parser.index("com.grab.merchant")==-1,"Grab passenger only");
+        require(Card.grab(t,text,"","","")==null && Card.grab(t,text,"1234","","")==null && Card.grab(t,text,null,"","")==null,"unpaired");
+        for(String invalid:new String[]{"Rp49000.00 ditahan buat sekarang",text.replace("charged","refunded"),text.replace("49.000,00","0"),text.replace(",00",",50"),text.replace("RP","USD"),text+" OTP 1234",text.replace("0123","123456780123"),"Promo "+text})
+            require(Card.grab(t,invalid,"0123","","")==null,"reject non-final or ambiguous charge");
+        Entry g=Card.grab(t,text,"0123","","");g.id=1;
+        require(g.value==49000 && g.type==2 && g.key==Card.grab(t+1,text,"0123","","").key && g.key!=Card.grab(t,text.replace("123456","654321"),"0123","","").key,"Grab receipt");
+        require(Entry.Scope.UOB_CARD.includes(g) && !Entry.Scope.UOB.includes(g) && !Entry.Scope.BCA_CARD.includes(g),"Grab UOB scope");
+        Entry.Balance limit=new Entry.Balance(100000,t-1);limit.apply(Entry.Scope.UOB_CARD,g);
+        require(limit.current==51000,"Grab credit limit");
+        String bank="Kartu kredit UOB telah digunakan sebesar Rp49.000";
+        Entry a=event(2,Card.UOB,t+1000,bank),b=event(3,Card.UOB_MAIL,t+2000,bank);
+        java.util.List<Entry> result=Entry.combine(java.util.Arrays.asList(g,a,b),month);
+        require(result.size()==1 && a.grabCopy==1 && a.cardCopy==3 && new Entry.History(result).month.uobCard==49000,"Grab bank mail counted once");
+        require(Entry.combine(java.util.Arrays.asList(g,event(4,Card.UOB_MAIL,t+60000,bank)),month).size()==1,"Grab and mail");
+        require(Entry.combine(java.util.Arrays.asList(g,event(5,Card.UOB,t+60001,bank)),month).size()==2,"outside window");
+        require(Entry.combine(java.util.Arrays.asList(g,event(6,Card.UOB,t,bank),event(7,Card.UOB,t,bank)),month).size()==3,"ambiguous");
+        require(Card.grab(t,text,"0123","0123","Mastercard")==null,"reject shared suffix");
+        require(Card.grab(t,text,"9876","0123","Visa")==null,"wrong network");
+        require(Card.grab(t,text.replace("Mastercard","Visa"),"0123","","")==null,"preserve UOB scope");
+        String charge="Terima kasih telah bertransaksi dengan Kartu Kredit BCA sebesar Rp49.000";
+        for(String network:Card.NETWORKS){
+            Entry bc=Card.grab(t,text.replace("Mastercard",network),"9876","0123",network);bc.id=10;
+            require(bc.app==Card.GRAB_BCA && bc.value==49000 && Entry.Scope.BCA_CARD.includes(bc) &&
+                !Entry.Scope.UOB_CARD.includes(bc) && !Entry.Scope.BCA.includes(bc),"Grab BCA scope");
+            Entry.Balance bLimit=new Entry.Balance(80000,t-1),uLimit=new Entry.Balance(50000,t-1);
+            bLimit.apply(Entry.Scope.BCA_CARD,bc);uLimit.apply(Entry.Scope.UOB_CARD,bc);
+            require(bLimit.current==31000 && uLimit.current==50000,"BCA limit only");
+            Entry nativeB=event(11,0,t+1000,charge),mailB=event(12,Card.APP,t+2000,charge);
+            java.util.List<Entry> merged=Entry.combine(java.util.Arrays.asList(bc,nativeB,mailB,event(13,Card.UOB,t+3000,bank)),month);
+            require(merged.size()==2 && nativeB.grabCopy==10 && nativeB.cardCopy==12 &&
+                nativeB.source().equals("Kartu BCA · Grab") && new Entry.History(merged).month.bcaCard==49000,"BCA triple and separate UOB");
+            require(Entry.combine(java.util.Arrays.asList(event(14,Card.APP,t-2000,charge),bc),month).size()==1,"BCA mail first");
+        }
+        g.unlinked=true;
+        require(Entry.combine(java.util.Arrays.asList(g,event(8,Card.UOB,t,bank)),month).size()==2,"manual split");
+        System.out.println("Grab final receipt, holds, pairing, limits and UOB deduplication passed");
+    }
     public static void main(String[] args){
+        grab();
         repayments();
         balances();
         bca();
         transfers();
+        autoDana();
+        autoDanaUob();
+        danaReminders();
         dana();
         flip();
         cards();
