@@ -1,0 +1,8 @@
+-encoding UTF-8
+--release 8
+-d output/tests
+android/src/Parser.java
+android/src/Flip.java
+android/src/Card.java
+android/src/Entry.java
+android/Test.java

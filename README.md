@@ -2,7 +2,7 @@
 
 **An Android expense tracker for Indonesian bank and e-wallet notifications.** DuitKu turns payment alerts into a daily ledger on your phone. You can review uncertain matches, separate transactions and track remaining credit limits alongside cash balances.
 
-[Project walkthrough](https://ivanalvian.pages.dev/projects/duitku/) · [Matching logic](android/src/Entry.java) · [Regression tests](android/Test.java)
+[Project walkthrough](https://ivanalvian.pages.dev/projects/duitku/) · [Matching logic](android/src/Entry.java) · [Run tests](#run-the-ledger-tests) · [Contribute](CONTRIBUTING.md)
 
 ## A day in DuitKu
 
@@ -31,7 +31,21 @@ Android notification access is optional and can expose sensitive messages. Grant
 
 The app stores records in a local SQLite database. The [manifest](android/AndroidManifest.xml) disables Android backup and requests no Internet permission. Use *Hapus semua riwayat* to clear transaction history. Keep real notifications, account details and database files out of public issues and pull requests.
 
-## Build and test on Windows
+## Run the ledger tests
+
+With JDK 17 on your PATH, run these commands from the repository root on Windows, macOS or Linux. No Android SDK, signing key or device is required.
+
+```sh
+javac @android/tests.args
+java -cp output/tests id.duitku.lab.Test
+```
+
+In PowerShell, quote the argument as `javac '@android/tests.args'`. The compiler creates `output/tests`. The suite checks fictional alerts, matching, totals and date boundaries. A failed check exits with an error.
+
+Found a missed or duplicate payment? See [how to reproduce it safely](CONTRIBUTING.md) with invented messages. Reports in Bahasa Indonesia are welcome.
+
+
+## Build the Android APK on Windows
 
 The current build script creates a locally signed test APK for Android 8.0 and later. It uses PowerShell 7.4+ and the following directory layout.
 
@@ -60,3 +74,7 @@ The script runs the Java regression suite, builds the APK under `output\`, then 
 | Match card alerts and transfer receipts | [Card.java](android/src/Card.java) and [Flip.java](android/src/Flip.java) |
 | Calculate history and account balances | [Entry.java](android/src/Entry.java) |
 | Persist records and user corrections | [Book.java](android/src/Book.java) |
+
+## License
+
+DuitKu is available under the [MIT License](LICENSE). Copyright (c) 2026 Ivan Alvian.

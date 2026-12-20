@@ -538,7 +538,16 @@ class Test {
         require(Entry.combine(java.util.Arrays.asList(g,event(8,Card.UOB,t,bank)),month).size()==2,"manual split");
         System.out.println("Grab final receipt, holds, pairing, limits and UOB deduplication passed");
     }
+    static void danaExamples(){
+        int dana=Parser.index("id.dana");
+        require(dana==3,"DANA package mapping");
+        require("Keluar · Rp12.345".equals(Parser.read("Pembayaran berhasil Rp12.345",dana)),"DANA payment");
+        require(Parser.read("Selesaikan pembayaran Rp12.345",dana)==null,"DANA reminder");
+        require("".equals(Parser.read("Pembayaran berhasil Rp12.345 saldo Rp67.890",dana)),"DANA ambiguous amount");
+    }
+
     public static void main(String[] args){
+        danaExamples();
         grab();
         repayments();
         balances();
